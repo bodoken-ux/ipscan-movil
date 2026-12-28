@@ -29,3 +29,5 @@ un paquete AAB firmado con tu propia clave.
 - Requiere Android 7 o posterior y no funciona en iPhone.
 
 Usala solo en redes tuyas o en las que tengas permiso.
+
+
