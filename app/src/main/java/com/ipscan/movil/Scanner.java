@@ -57,7 +57,7 @@ class Scanner {
                 try {
                     scan(host, ports);
                 } catch (Exception ignored) {
-                    // Un equipo que falle no debe detener el resto del escaneo.
+                    // Un equipo que falla no debe detener el resto del escaneo.
                 }
                 if (!stopped) listener.onHost(host, done.incrementAndGet(), total);
             });
@@ -83,7 +83,7 @@ class Scanner {
                 host.ports.add(port);
                 answered = true;
             } catch (IOException e) {
-                // "Conexion rechazada" significa que el equipo existe.
+                // "Conexión rechazada" significa que el equipo existe.
                 answered = String.valueOf(e.getMessage()).contains("ECONNREFUSED");
             }
             if (answered) {
@@ -159,7 +159,7 @@ class Scanner {
                 if (!mac.equals("00:00:00:00:00:00")) host.mac = mac;
             }
         } catch (IOException ignored) {
-            // La mayoria de los equipos que no son Windows no responde.
+            // La mayoría de los equipos que no son Windows no responde.
         }
     }
 
@@ -168,7 +168,7 @@ class Scanner {
                 + ((ip >> 8) & 255) + "." + (ip & 255);
     }
 
-    /** Devuelve -1 si el texto no es una IPv4 valida. */
+    /** Devuelve -1 si el texto no es una IPv4 válida. */
     static long parse(String text) {
         String[] parts = text.trim().split("\\.", -1);
         if (parts.length != 4) return -1;
