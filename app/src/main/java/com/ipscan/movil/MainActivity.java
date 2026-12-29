@@ -10,12 +10,12 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
-import android.hardware.SensorManager;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -248,13 +248,8 @@ public class MainActivity extends Activity {
                         + "que muestre su MAC.");
                 return;
             }
-            try {
-                Net.wake(value, broadcast.getText().toString().trim());
-                out.setText("Senal enviada a " + value
-                        + "\nSi el equipo estaba apagado, deberia encenderse en unos segundos.");
-            } catch (Exception e) {
-                out.setText("No se pudo enviar: " + e.getMessage());
-            }
+            final String target = broadcast.getText().toString().trim();
+            sendWake(value, target, out::setText);
         });
     }
 
@@ -529,33 +524,36 @@ public class MainActivity extends Activity {
         if (fill) status.setText("Sin Wi-Fi detectada. Conectate o escribe el rango a mano.");
     }
 
-    private String currentIp() {
+    /** Datos de la Wi-Fi o Ethernet elegida; null si no hay. */
+    private LinkProperties currentLink() {
+        detectNetwork(false);
         ConnectivityManager cm =
                 (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        for (Network network : cm.getAllNetworks()) {
-            LinkProperties link = cm.getLinkProperties(network);
-            if (link == null) continue;
-            for (LinkAddress address : link.getLinkAddresses()) {
-                if (address.getAddress() instanceof Inet4Address) {
-                    String ip = address.getAddress().getHostAddress();
-                    if (!ip.startsWith("127.")) return ip;
-                }
+        Network network = cm.getBoundNetworkForProcess();
+        return network == null ? null : cm.getLinkProperties(network);
+    }
+
+    private String currentIp() {
+        LinkProperties link = currentLink();
+        if (link == null) return null;
+        for (LinkAddress address : link.getLinkAddresses()) {
+            if (address.getAddress() instanceof Inet4Address) {
+                return address.getAddress().getHostAddress();
             }
         }
         return null;
     }
 
     private String currentGateway() {
-        ConnectivityManager cm =
-                (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        for (Network network : cm.getAllNetworks()) {
-            LinkProperties link = cm.getLinkProperties(network);
-            if (link != null && link.getDhcpServerAddress() != null) {
-                return link.getDhcpServerAddress().getHostAddress();
+        LinkProperties link = currentLink();
+        if (link != null) {
+            for (RouteInfo route : link.getRoutes()) {
+                if (route.isDefaultRoute() && route.getGateway() instanceof Inet4Address) {
+                    return route.getGateway().getHostAddress();
+                }
             }
         }
-        String mine = currentIp();
-        return mine == null ? "8.8.8.8" : mine.substring(0, mine.lastIndexOf('.')) + ".1";
+        return "8.8.8.8";
     }
 
     private void toggleScan() {
@@ -617,11 +615,17 @@ public class MainActivity extends Activity {
             toast("Escaneo terminado");
             return;
         }
-        if (Build.VERSION.SDK_INT >= 26) {
-            vibrator.vibrate(VibrationEffect.createOneShot(220, VibrationEffect.DEFAULT_AMPLITUDE));
-        } else {
-            vibrator.vibrate(220);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator.vibrate(VibrationEffect.createOneShot(220,
+                        VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                vibrator.vibrate(220);
+            }
+        } catch (RuntimeException ignored) {
+            // Un aviso que falla nunca debe cerrar la app.
         }
+        toast("Escaneo terminado");
     }
 
     private List<Integer> parsePorts() {
@@ -687,7 +691,7 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cerrar", null);
         if (!host.mac.isEmpty()) {
-            dialog.setNeutralButton("Encender", (d, w) -> wakeFrom(host));
+            dialog.setNegativeButton("Encender", (d, w) -> wakeFrom(host));
         }
         final String url = webUrl(host, ip);
         if (url != null) {
@@ -705,12 +709,26 @@ public class MainActivity extends Activity {
     }
 
     private void wakeFrom(Scanner.Host host) {
-        try {
-            Net.wake(host.mac, broadcastAddress());
-            toast("Senal de encendido enviada a " + host.mac);
-        } catch (Exception e) {
-            toast("No se pudo enviar: " + e.getMessage());
-        }
+        sendWake(host.mac, broadcastAddress(), this::toast);
+    }
+
+    private interface Message {
+        void show(String text);
+    }
+
+    /** Android prohibe usar la red en el hilo de la interfaz: se envia en segundo plano. */
+    private void sendWake(final String mac, final String broadcast, final Message message) {
+        jobs.execute(() -> {
+            String text;
+            try {
+                Net.wake(mac, broadcast);
+                text = "Senal de encendido enviada a " + mac;
+            } catch (Exception e) {
+                text = "No se pudo enviar: " + e.getMessage();
+            }
+            final String shown = text;
+            runOnUiThread(() -> message.show(shown));
+        });
     }
 
     private static String webUrl(Scanner.Host host, String ip) {

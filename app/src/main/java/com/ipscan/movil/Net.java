@@ -46,12 +46,13 @@ class Net {
         String name = "";
         double ms = -1;
         boolean answered;
+        String note = "";
 
         String label() {
             if (!answered) return ttl + "  *  sin respuesta";
             String extra = name.isEmpty() ? "" : "  " + name;
             return ttl + "  " + ip + extra + String.format(java.util.Locale.getDefault(),
-                    "  %.1f ms", ms);
+                    "  %.1f ms", ms) + note;
         }
     }
 
@@ -60,14 +61,12 @@ class Net {
         for (int i = 0; i < current.size() && i < previous.size(); i++) {
             Hop before = previous.get(i);
             Hop now = current.get(i);
-            now.name = now.name.equals(before.name) ? "" : now.name;
             if (now.answered && before.answered && now.ip.equals(before.ip)) {
-                now.ip = now.ip + String.format(java.util.Locale.getDefault(), "  (antes %.1f ms)", before.ms);
+                now.note = String.format(java.util.Locale.getDefault(), "  (antes %.1f ms)", before.ms);
             }
         }
     }
 
-    private static final Pattern TTL = Pattern.compile("ttl=(\\d+)");
     private static final Pattern TIME = Pattern.compile("time[=<]([0-9.]+)");
 
     /** Recorre la ruta hasta el destino subiendo el TTL. Avisa por el callback. */
@@ -77,15 +76,17 @@ class Net {
 
     static List<Hop> traceroute(String destination, int limit, HopListener listener) {
         List<Hop> hops = new ArrayList<>();
-        String lastIp = "";
         for (int ttl = 1; ttl <= limit; ttl++) {
             Hop hop = new Hop();
+            boolean reached = false;
             hop.ttl = ttl;
             try {
+                long start = System.nanoTime();
                 Process process = new ProcessBuilder("/system/bin/ping", "-n", "-c", "1",
                         "-W", "1", "-t", String.valueOf(ttl), destination)
                         .redirectErrorStream(true).start();
                 byte[] out = readAll(process.getInputStream());
+                double elapsed = (System.nanoTime() - start) / 1e6;
                 String text = new String(out, java.nio.charset.StandardCharsets.UTF_8);
                 Matcher ip = Pattern.compile("From ([0-9.]+)").matcher(text);
                 if (ip.find()) {
@@ -94,6 +95,7 @@ class Net {
                 } else {
                     Matcher reply = Pattern.compile("bytes from ([0-9.]+)").matcher(text);
                     if (reply.find()) {
+                        reached = true;
                         hop.ip = reply.group(1);
                         hop.answered = true;
                     }
@@ -101,10 +103,9 @@ class Net {
                 Matcher time = TIME.matcher(text);
                 if (time.find()) {
                     hop.ms = Double.parseDouble(time.group(1));
-                }
-                Matcher stated = TTL.matcher(text);
-                if (stated.find()) {
-                    // El TTL que devuelve el destino sirve para contar saltos restantes.
+                } else if (hop.answered) {
+                    // Los saltos intermedios no traen tiempo: se usa el medido aqui.
+                    hop.ms = elapsed;
                 }
                 process.waitFor();
             } catch (IOException | InterruptedException e) {
@@ -120,14 +121,7 @@ class Net {
             }
             hops.add(hop);
             if (listener != null) listener.onHop(hop, limit);
-            if (hop.answered && hop.ip.equals(destination)) break;
-            if (hop.answered && hop.ip.equals(lastIp)) {
-                // Dos saltos seguidos iguales: el destino no contesta mas alla.
-                break;
-            }
-            if (hop.answered) lastIp = hop.ip;
-            if (hop.answered) continue;
-            if (ttl >= limit) break;
+            if (reached) break;
         }
         return hops;
     }
